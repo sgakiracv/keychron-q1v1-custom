@@ -15,6 +15,7 @@
  */
 
 #include QMK_KEYBOARD_H
+#include "keymap_japanese.h"
 
 enum layers{
     MAC_BASE,
@@ -65,3 +66,66 @@ const uint16_t PROGMEM encoder_map[][NUM_ENCODERS][NUM_DIRECTIONS] = {
     [WIN_FN]   = { ENCODER_CCW_CW(RM_VALD, RM_VALU) },
 };
 #endif
+
+/* Windows JIS host punctuation translation, first test version.
+ * Basic VIA keycodes are translated by logical keycode.
+ * Translated keys are tapped; repeat and overlapping key behavior require testing.
+ * Ctrl/Alt/GUI shortcuts retain original HID keycodes.
+ */
+static bool jis_consumed[MATRIX_ROWS][MATRIX_COLS];
+
+static uint16_t jis_symbol(uint16_t keycode, bool shifted) {
+    switch (keycode) {
+        case KC_2:    return shifted ? JP_AT   : KC_NO;
+        case KC_6:    return shifted ? JP_CIRC : KC_NO;
+        case KC_7:    return shifted ? JP_AMPR : KC_NO;
+        case KC_8:    return shifted ? JP_ASTR : KC_NO;
+        case KC_9:    return shifted ? JP_LPRN : KC_NO;
+        case KC_0:    return shifted ? JP_RPRN : KC_NO;
+        case KC_MINS: return shifted ? JP_UNDS : KC_NO;
+        case KC_EQL:  return shifted ? JP_PLUS : JP_EQL;
+        case KC_LBRC: return shifted ? JP_LCBR : JP_LBRC;
+        case KC_RBRC: return shifted ? JP_RCBR : JP_RBRC;
+        case KC_BSLS: return shifted ? JP_PIPE : JP_BSLS;
+        case KC_SCLN: return shifted ? JP_COLN : KC_NO;
+        case KC_QUOT: return shifted ? JP_DQUO : JP_QUOT;
+        case KC_GRV:  return shifted ? JP_TILD : JP_GRV;
+        default:      return KC_NO;
+    }
+}
+
+bool process_record_user(uint16_t keycode, keyrecord_t *record) {
+    uint8_t row = record->event.key.row;
+    uint8_t col = record->event.key.col;
+    if (row >= MATRIX_ROWS || col >= MATRIX_COLS) return true;
+    if (!record->event.pressed) {
+        if (jis_consumed[row][col]) {
+            jis_consumed[row][col] = false;
+            return false;
+        }
+        return true;
+    }
+    if (get_highest_layer(default_layer_state) != WIN_BASE) return true;
+    uint8_t mods = get_mods();
+    uint8_t weak = get_weak_mods();
+    uint8_t oneshot = 0;
+#ifndef NO_ACTION_ONESHOT
+    oneshot = get_oneshot_mods();
+#endif
+    uint8_t active = mods | weak | oneshot;
+    if (active & (MOD_MASK_CTRL | MOD_MASK_ALT | MOD_MASK_GUI)) return true;
+    uint16_t target = jis_symbol(keycode, (active & MOD_MASK_SHIFT) != 0);
+    if (target == KC_NO) return true;
+    jis_consumed[row][col] = true;
+    del_mods(MOD_MASK_SHIFT);
+    del_weak_mods(MOD_MASK_SHIFT);
+#ifndef NO_ACTION_ONESHOT
+    clear_oneshot_mods();
+#endif
+    send_keyboard_report();
+    tap_code16(target);
+    set_mods(mods);
+    set_weak_mods(weak);
+    send_keyboard_report();
+    return false;
+}
