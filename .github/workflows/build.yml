@@ -33,7 +33,7 @@ jobs:
       - name: Upload Firmware
         uses: actions/upload-artifact@v4
         with:
-          name: q1v1-via-baseline
+          name: q1v1-via-repeat
           path: |
             *.bin
             *.hex
