@@ -17,13 +17,23 @@ jobs:
           repository: qmk/qmk_firmware
           submodules: recursive
 
+      - name: Checkout Custom Keymap
+        uses: actions/checkout@v4
+        with:
+          path: custom_source
+
+      - name: Install Custom Keymap
+        run: |
+          mkdir -p keyboards/keychron/q1v1/ansi_encoder/keymaps/jis_us_via
+          cp custom_source/custom_keymap/* keyboards/keychron/q1v1/ansi_encoder/keymaps/jis_us_via/
+
       - name: Build Firmware
-        run: qmk compile -kb keychron/q1v1/ansi_encoder -km default
+        run: qmk compile -kb keychron/q1v1/ansi_encoder -km jis_us_via
 
       - name: Upload Firmware
         uses: actions/upload-artifact@v4
         with:
-          name: q1v1-test-firmware
+          name: q1v1-via-baseline
           path: |
             *.bin
             *.hex
