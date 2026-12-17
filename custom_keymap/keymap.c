@@ -69,10 +69,44 @@ const uint16_t PROGMEM encoder_map[][NUM_ENCODERS][NUM_DIRECTIONS] = {
 
 /* Windows JIS host punctuation translation, first test version.
  * Basic VIA keycodes are translated by logical keycode.
- * Translated keys are tapped; repeat and overlapping key behavior require testing.
+ * Translated keys use firmware timed repeat (500 ms delay, 33 ms interval).
  * Ctrl/Alt/GUI shortcuts retain original HID keycodes.
  */
 static bool jis_consumed[MATRIX_ROWS][MATRIX_COLS];
+static uint16_t jis_repeat_target, jis_repeat_timer;
+static uint8_t jis_repeat_row, jis_repeat_col;
+static bool jis_repeat_shift, jis_repeat_started;
+
+static void jis_tap(uint16_t target) {
+    uint8_t mods = get_mods();
+    uint8_t weak = get_weak_mods();
+    del_mods(MOD_MASK_SHIFT);
+    del_weak_mods(MOD_MASK_SHIFT);
+#ifndef NO_ACTION_ONESHOT
+    clear_oneshot_mods();
+#endif
+    send_keyboard_report();
+    tap_code16(target);
+    set_mods(mods);
+    set_weak_mods(weak);
+    send_keyboard_report();
+}
+
+void matrix_scan_user(void) {
+    if (!jis_repeat_target) return;
+    uint8_t mods = get_mods() | get_weak_mods();
+    if (get_highest_layer(default_layer_state) != WIN_BASE ||
+        (mods & (MOD_MASK_CTRL | MOD_MASK_ALT | MOD_MASK_GUI)) ||
+        ((mods & MOD_MASK_SHIFT) != 0) != jis_repeat_shift) {
+        jis_repeat_target = KC_NO;
+        return;
+    }
+    if (timer_elapsed(jis_repeat_timer) >= (jis_repeat_started ? 33 : 500)) {
+        jis_repeat_timer = timer_read();
+        jis_repeat_started = true;
+        jis_tap(jis_repeat_target);
+    }
+}
 
 static uint16_t jis_symbol(uint16_t keycode, bool shifted) {
     switch (keycode) {
@@ -99,12 +133,14 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     uint8_t col = record->event.key.col;
     if (row >= MATRIX_ROWS || col >= MATRIX_COLS) return true;
     if (!record->event.pressed) {
+        if (row == jis_repeat_row && col == jis_repeat_col) jis_repeat_target = KC_NO;
         if (jis_consumed[row][col]) {
             jis_consumed[row][col] = false;
             return false;
         }
         return true;
     }
+    jis_repeat_target = KC_NO; /* Another press ends the previous repeat. */
     if (get_highest_layer(default_layer_state) != WIN_BASE) return true;
     uint8_t mods = get_mods();
     uint8_t weak = get_weak_mods();
@@ -117,15 +153,13 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     uint16_t target = jis_symbol(keycode, (active & MOD_MASK_SHIFT) != 0);
     if (target == KC_NO) return true;
     jis_consumed[row][col] = true;
-    del_mods(MOD_MASK_SHIFT);
-    del_weak_mods(MOD_MASK_SHIFT);
-#ifndef NO_ACTION_ONESHOT
-    clear_oneshot_mods();
-#endif
-    send_keyboard_report();
-    tap_code16(target);
-    set_mods(mods);
-    set_weak_mods(weak);
-    send_keyboard_report();
+    jis_tap(target);
+    jis_repeat_row = row;
+    jis_repeat_col = col;
+    jis_repeat_shift = ((mods | weak) & MOD_MASK_SHIFT) != 0;
+    jis_repeat_started = false;
+    jis_repeat_timer = timer_read();
+    /* One-shot Shift applies to the initial tap only. */
+    if (!(oneshot & MOD_MASK_SHIFT)) jis_repeat_target = target;
     return false;
 }
