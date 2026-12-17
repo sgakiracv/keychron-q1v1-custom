@@ -1,20 +1,11 @@
-
 name: Build QMK Firmware
 
-on:
-
-  workflow_dispatch:
+on: workflow_dispatch
 
 jobs:
   build:
     runs-on: ubuntu-latest
     container: ghcr.io/qmk/qmk_cli
-
-    strategy:
-      fail-fast: false
-      matrix:
-        file:
-          - q1v1_custom.json
 
     steps:
       - name: Configure Git
@@ -26,18 +17,14 @@ jobs:
           repository: qmk/qmk_firmware
           submodules: recursive
 
-      - name: Checkout QMK Userspace
-        uses: actions/checkout@v4
-        with:
-          path: users/${{ github.actor }}
-
       - name: Build Firmware
-        run: qmk compile "users/${{ github.actor }}/${{ matrix.file }}"
+        run: qmk compile -kb keychron/q1v1/ansi_encoder -km default
 
       - name: Upload Firmware
         uses: actions/upload-artifact@v4
         with:
-          name: q1v1-custom-firmware
+          name: q1v1-test-firmware
           path: |
             *.bin
             *.hex
+          if-no-files-found: error
