@@ -2,7 +2,7 @@
 name: Build QMK Firmware
 
 on:
-  push:
+
   workflow_dispatch:
 
 jobs:
