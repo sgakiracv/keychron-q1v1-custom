@@ -128,6 +128,77 @@ static uint16_t jis_symbol(uint16_t keycode, bool shifted) {
     }
 }
 
+
+#ifdef RGB_MATRIX_ENABLE
+#include <lib/lib8tion/lib8tion.h>
+
+/* EVA-01: physical LED indices from Q1 V1 ANSI encoder keyboard.json.
+ * Use the existing SOLID_COLOR mode to avoid adding another RGB effect.
+ * VIA mappings, standard RGB controls and other RGB effects remain intact.
+ */
+enum { EVA_ESC = 0, EVA_DEL = 13, EVA_BSPC = 28, EVA_W = 32,
+       EVA_A = 46, EVA_S = 47, EVA_D = 48, EVA_ENTER = 57, EVA_SPACE = 75 };
+static const uint8_t PROGMEM eva_leds[] = {EVA_ESC, EVA_ENTER, EVA_BSPC, EVA_DEL, EVA_SPACE};
+static uint32_t eva_pressed[5];
+static uint8_t eva_active;
+
+static void eva_on_press(uint8_t row, uint8_t col) {
+    uint8_t led = g_led_config.matrix_co[row][col];
+    for (uint8_t j = 0; j < 5; ++j) {
+        if (led == pgm_read_byte(&eva_leds[j])) {
+            eva_pressed[j] = timer_read32();
+            eva_active |= (1 << j);
+            break;
+        }
+    }
+}
+
+/* Integer interpolation: a 255 weight gives the exact target color. */
+static uint8_t eva_mix(uint8_t a, uint8_t b, uint8_t weight) {
+    return ((uint16_t)a * (255 - weight) + (uint16_t)b * weight + 127) / 255;
+}
+
+bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
+    if (rgb_matrix_get_mode() != RGB_MATRIX_SOLID_COLOR || !rgb_matrix_get_flags()) return true;
+    uint8_t base = rgb_matrix_get_val();
+    uint32_t idle = last_input_activity_elapsed();
+    uint8_t brightness = base;
+    if (idle >= 60000UL) {
+        /* Four-second smooth cycle, starting at the normal maximum.
+         * At 60% normal brightness, the minimum is approximately 5%.
+         */
+        uint8_t phase = (uint8_t)(((idle - 60000UL) % 4000UL) * 256UL / 4000UL);
+        brightness = eva_mix(base / 12, base, sin8(phase + 64));
+        eva_active = 0;
+    }
+
+    for (uint8_t i = led_min; i < led_max; ++i) {
+        uint8_t r = 11, g = 255, v = brightness;
+        if (i == EVA_W || i == EVA_A || i == EVA_S || i == EVA_D) {
+            r = 255; g = 101;
+        }
+        for (uint8_t j = 0; j < 5; ++j) {
+            if (!(eva_active & (1 << j)) || i != pgm_read_byte(&eva_leds[j])) continue;
+            uint16_t duration = j < 2 ? 500 : (j < 4 ? 300 : 200);
+            uint32_t elapsed = timer_elapsed32(eva_pressed[j]);
+            if (elapsed >= duration) {
+                eva_active &= ~(1 << j);
+                break;
+            }
+            uint8_t weight = (uint32_t)(duration - elapsed) * 255 / duration;
+            if (j < 4) {
+                r = eva_mix(11, 255, weight);
+                g = eva_mix(255, j < 2 ? 0 : 101, weight);
+            }
+            if (base) v = eva_mix(base, RGB_MATRIX_MAXIMUM_BRIGHTNESS, weight);
+            break;
+        }
+        rgb_matrix_set_color(i, eva_mix(0, r, v), eva_mix(0, g, v), 0);
+    }
+    return true; /* Retain the keyboard's original Caps Lock indicator. */
+}
+#endif
+
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     uint8_t row = record->event.key.row;
     uint8_t col = record->event.key.col;
@@ -140,6 +211,9 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
         }
         return true;
     }
+#ifdef RGB_MATRIX_ENABLE
+    eva_on_press(row, col);
+#endif
     jis_repeat_target = KC_NO; /* Another press ends the previous repeat. */
     if (get_highest_layer(default_layer_state) != WIN_BASE) return true;
     uint8_t mods = get_mods();
