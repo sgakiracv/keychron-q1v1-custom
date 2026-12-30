@@ -197,10 +197,10 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
     }
     if (!eva_special && idle >= 60000UL) {
         /* Seven-second smooth cycle, starting at the normal maximum.
-         * At 60% normal brightness, the minimum is approximately 5%.
+         * The minimum is fully off; maximum follows normal brightness.
          */
         uint8_t phase = (uint8_t)(((idle - 60000UL) % 7000UL) * 256UL / 7000UL);
-        brightness = eva_mix(base / 12, base, sin8(phase + 64));
+        brightness = eva_mix(0, base, sin8(phase + 64));
         eva_active = 0;
     }
 
