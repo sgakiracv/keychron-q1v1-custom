@@ -141,6 +141,8 @@ enum { EVA_ESC = 0, EVA_DEL = 13, EVA_BSPC = 28, EVA_W = 32,
 static const uint8_t PROGMEM eva_leds[] = {EVA_ESC, EVA_ENTER, EVA_BSPC, EVA_DEL, EVA_SPACE};
 static uint32_t eva_pressed[5];
 static uint8_t eva_active;
+static uint8_t eva_pending, eva_special;
+static uint32_t eva_special_start;
 
 static void eva_on_press(uint8_t row, uint8_t col) {
     uint8_t led = g_led_config.matrix_co[row][col];
@@ -148,9 +150,16 @@ static void eva_on_press(uint8_t row, uint8_t col) {
         if (led == pgm_read_byte(&eva_leds[j])) {
             eva_pressed[j] = timer_read32();
             eva_active |= (1 << j);
+            if (j == 2 || j == 3) eva_pending |= (1 << j);
             break;
         }
     }
+}
+
+static void eva_on_release(uint8_t row, uint8_t col) {
+    uint8_t led = g_led_config.matrix_co[row][col];
+    if (led == EVA_BSPC) eva_pending &= ~(1 << 2);
+    if (led == EVA_DEL) eva_pending &= ~(1 << 3);
 }
 
 /* Integer interpolation: a 255 weight gives the exact target color. */
@@ -163,7 +172,30 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
     uint8_t base = rgb_matrix_get_val();
     uint32_t idle = last_input_activity_elapsed();
     uint8_t brightness = base;
-    if (idle >= 60000UL) {
+    uint32_t special_elapsed = timer_elapsed32(eva_special_start);
+    if (special_elapsed >= 11000UL) eva_special = 0;
+
+    /* Consume each hold once. Delete takes priority, including during ripple. */
+    for (uint8_t j = 2; j <= 3; ++j) {
+        if (!(eva_pending & (1 << j)) || timer_elapsed32(eva_pressed[j]) < 1000UL) continue;
+        eva_pending &= ~(1 << j);
+        uint8_t next = j - 1;
+        if (next > eva_special) {
+            eva_special = next;
+            eva_special_start = timer_read32();
+            special_elapsed = 0;
+        }
+    }
+    uint8_t special_weight = 255, special_phase = 0;
+    if (eva_special) {
+        /* 10 seconds of effect, followed by a one-second return fade. */
+        if (special_elapsed >= 10000UL)
+            special_weight = (11000UL - special_elapsed) * 255 / 1000;
+        /* 1.8 s ripple and 1.4 s pulse. */
+        uint16_t cycle = eva_special == 1 ? 1800 : 1400;
+        special_phase = (uint8_t)((special_elapsed % cycle) * 256UL / cycle);
+    }
+    if (!eva_special && idle >= 60000UL) {
         /* Seven-second smooth cycle, starting at the normal maximum.
          * At 60% normal brightness, the minimum is approximately 5%.
          */
@@ -193,6 +225,27 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
             if (base) v = eva_mix(base, RGB_MATRIX_MAXIMUM_BRIGHTNESS, weight);
             break;
         }
+        if (eva_special && base) {
+            if (eva_special == 1) {
+                /* Manhattan-distance wave propagating from physical Backspace. */
+                uint8_t x = g_led_config.point[i].x, y = g_led_config.point[i].y;
+                uint8_t dx = x > 198 ? x - 198 : 198 - x;
+                uint8_t dy = y > 15 ? y - 15 : 15 - y;
+                uint8_t wave = sin8(special_phase - dx - dy + 64);
+                uint8_t w = eva_mix(0, wave, special_weight);
+                r = eva_mix(r, 255, w);
+                g = eva_mix(g, eva_mix(101, 0, wave), w);
+                v = eva_mix(v, RGB_MATRIX_MAXIMUM_BRIGHTNESS, w);
+            } else {
+                /* Red pulse, WASD orange pulse; 20-100% device brightness. */
+                uint8_t orange = i == EVA_W || i == EVA_A || i == EVA_S || i == EVA_D;
+                uint8_t pulse = eva_mix(RGB_MATRIX_MAXIMUM_BRIGHTNESS / 5,
+                                       RGB_MATRIX_MAXIMUM_BRIGHTNESS, sin8(special_phase + 64));
+                r = eva_mix(r, 255, special_weight);
+                g = eva_mix(g, orange ? 101 : 0, special_weight);
+                v = eva_mix(v, pulse, special_weight);
+            }
+        }
         rgb_matrix_set_color(i, eva_mix(0, r, v), eva_mix(0, g, v), 0);
     }
     return true; /* Retain the keyboard's original Caps Lock indicator. */
@@ -204,6 +257,9 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     uint8_t col = record->event.key.col;
     if (row >= MATRIX_ROWS || col >= MATRIX_COLS) return true;
     if (!record->event.pressed) {
+#ifdef RGB_MATRIX_ENABLE
+        eva_on_release(row, col);
+#endif
         if (row == jis_repeat_row && col == jis_repeat_col) jis_repeat_target = KC_NO;
         if (jis_consumed[row][col]) {
             jis_consumed[row][col] = false;
