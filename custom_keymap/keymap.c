@@ -164,10 +164,10 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
     uint32_t idle = last_input_activity_elapsed();
     uint8_t brightness = base;
     if (idle >= 60000UL) {
-        /* Four-second smooth cycle, starting at the normal maximum.
+        /* Seven-second smooth cycle, starting at the normal maximum.
          * At 60% normal brightness, the minimum is approximately 5%.
          */
-        uint8_t phase = (uint8_t)(((idle - 60000UL) % 4000UL) * 256UL / 4000UL);
+        uint8_t phase = (uint8_t)(((idle - 60000UL) % 7000UL) * 256UL / 7000UL);
         brightness = eva_mix(base / 12, base, sin8(phase + 64));
         eva_active = 0;
     }
@@ -179,7 +179,7 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
         }
         for (uint8_t j = 0; j < 5; ++j) {
             if (!(eva_active & (1 << j)) || i != pgm_read_byte(&eva_leds[j])) continue;
-            uint16_t duration = j < 2 ? 500 : (j < 4 ? 300 : 200);
+            uint16_t duration = 1000;
             uint32_t elapsed = timer_elapsed32(eva_pressed[j]);
             if (elapsed >= duration) {
                 eva_active &= ~(1 << j);
