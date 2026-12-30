@@ -191,8 +191,8 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
         /* 10 seconds of effect, followed by a one-second return fade. */
         if (special_elapsed >= 10000UL)
             special_weight = (11000UL - special_elapsed) * 255 / 1000;
-        /* 1.8 s ripple and 1.4 s pulse. */
-        uint16_t cycle = eva_special == 1 ? 1800 : 1400;
+        /* 3 s ripple and 1.4 s pulse. */
+        uint16_t cycle = eva_special == 1 ? 3000 : 1400;
         special_phase = (uint8_t)((special_elapsed % cycle) * 256UL / cycle);
     }
     if (!eva_special && idle >= 60000UL) {
@@ -227,15 +227,26 @@ bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
         }
         if (eva_special && base) {
             if (eva_special == 1) {
-                /* Manhattan-distance wave propagating from physical Backspace. */
+                /* Upper-left origin; stagger the phase by physical LED position.
+                 * Red 50%, orange 25%, normal 25%, with short soft transitions.
+                 * Do not wrap into a previous wave before the first wave arrives.
+                 */
                 uint8_t x = g_led_config.point[i].x, y = g_led_config.point[i].y;
-                uint8_t dx = x > 198 ? x - 198 : 198 - x;
-                uint8_t dy = y > 15 ? y - 15 : 15 - y;
-                uint8_t wave = sin8(special_phase - dx - dy + 64);
-                uint8_t w = eva_mix(0, wave, special_weight);
-                r = eva_mix(r, 255, w);
-                g = eva_mix(g, eva_mix(101, 0, wave), w);
-                v = eva_mix(v, RGB_MATRIX_MAXIMUM_BRIGHTNESS, w);
+                uint8_t delay = (x >> 1) + (x >> 3) + (y >> 1);
+                uint8_t phase = special_phase - delay;
+                if (!(special_elapsed < 3000UL && special_phase < delay) && phase < 192) {
+                    uint8_t w = special_weight;
+                    uint8_t target_g = 0;
+                    if (phase < 16) w = eva_mix(0, w, phase << 4);
+                    if (phase >= 128) {
+                        target_g = 101;
+                        if (phase < 144) target_g = eva_mix(0, 101, (phase - 128) << 4);
+                        if (phase >= 176) w = eva_mix(0, w, (191 - phase) << 4);
+                    }
+                    r = eva_mix(r, 255, w);
+                    g = eva_mix(g, target_g, w);
+                    v = eva_mix(v, RGB_MATRIX_MAXIMUM_BRIGHTNESS, w);
+                }
             } else {
                 /* Red pulse, WASD orange pulse; 20-100% device brightness. */
                 uint8_t orange = i == EVA_W || i == EVA_A || i == EVA_S || i == EVA_D;
